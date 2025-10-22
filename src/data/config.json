@@ -1,0 +1,47 @@
+{
+  "canvas": {
+    "width": 1000,
+    "height": 600,
+    "style": {
+      "borderRadius": "12px",
+      "boxShadow": "0 8px 30px rgba(0,0,0,0.12)"
+    }
+  },
+  "layers": [
+    {
+      "id": "water-cycle",
+      "title": "Water Cycle",
+      "bg": "#0ea5a6",
+      "nodes": [
+        { "id": "ocean", "label": "Ocean", "x": 30, "y": 60, "r": 60, "bg": "#0284c7", "children": "coast" },
+        { "id": "clouds", "label": "Clouds", "x": 70, "y": 20, "r": 50, "bg": "#60a5fa", "children": "rain" }
+      ]
+    },
+    {
+      "id": "coast",
+      "title": "Coast",
+      "bg": "#06b6d4",
+      "nodes": [
+        { "id": "beach", "label": "Beach", "x": 30, "y": 50, "r": 70, "bg": "#f97316", "children": "sand" },
+        { "id": "harbor", "label": "Harbor", "x": 65, "y": 70, "r": 40, "bg": "#ef4444" }
+      ]
+    },
+    {
+      "id": "rain",
+      "title": "Rain",
+      "bg": "#7dd3fc",
+      "nodes": [
+        { "id": "storm", "label": "Storm", "x": 50, "y": 40, "r": 90, "bg": "#1e293b" }
+      ]
+    },
+    {
+      "id": "sand",
+      "title": "Sand",
+      "bg": "#facc15",
+      "nodes": [
+        { "id": "shells", "label": "Shells", "x": 50, "y": 50, "r": 35, "bg": "#f973a8" }
+      ]
+    }
+  ],
+  "rootLayerId": "water-cycle"
+}
