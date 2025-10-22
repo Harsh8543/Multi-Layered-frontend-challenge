@@ -1,192 +1,542 @@
 
-// src/MultiLayerApp.jsx
-import React, { useState, useRef, useEffect } from "react";
-import { motion } from "framer-motion";
+import React, { useRef, useState, useEffect, useCallback } from "react";
+import { motion, AnimatePresence } from "framer-motion";
 
-export default function MultiLayerApp() {
-  const [active, setActive] = useState(null);
-  const [stack, setStack] = useState([]);
-  const layerMap = useRef(new Map());
-  const canvas = useRef(null);
-
-  // Define your layer hierarchy (like Water Cycle → Details → Layers)
-  const layers = [
-    {
-      id: "watercycle",
-      title: "Water Cycle",
-      bg: "#3b82f6",
-      nodes: [
-        { id: "what", label: "What is it?", x: 40, y: 45, r: 45, bg: "#10b981" },
-        { id: "layers", label: "4 Layers", x: 60, y: 50, r: 45, bg: "#f59e0b" },
-      ],
-    },
-    {
-      id: "layers",
-      title: "4 Layers",
-      bg: "#f59e0b",
-      nodes: [
-        { id: "layer1", label: "Layer 1", x: 30, y: 50, r: 40, bg: "#ef4444" },
-        { id: "layer2", label: "Layer 2", x: 50, y: 30, r: 40, bg: "#3b82f6" },
-        { id: "layer3", label: "Layer 3", x: 70, y: 50, r: 40, bg: "#10b981" },
-        { id: "layer4", label: "Layer 4", x: 50, y: 70, r: 40, bg: "#9333ea" },
-      ],
-    },
-  ];
-
-  // Build a lookup for easy access
-  useEffect(() => {
-    const map = new Map();
-    layers.forEach((layer) => map.set(layer.id, layer));
-    layerMap.current = map;
-  }, []);
-
-  // Initialize with Water Cycle
-  useEffect(() => {
-    setActive(layers[0].id);
-    setStack([layers[0].id]);
-  }, []);
-
-  const goToVisited = (index) => {
-    setActive(stack[index]);
-    setStack(stack.slice(0, index + 1));
+export default function MultiLayerCanvas({ initialConfig }) {
+  // ------------------------
+  // Configuration & defaults
+  // ------------------------
+  const config = initialConfig || {
+    canvas: { width: 1200, height: 700, background: "#0b0b0b" },
+    layers: [
+      {
+        id: "root",
+        title: "Water Cycle",
+        bg: "#0b0b0b",
+        nodes: [
+          {
+            id: "water-node",
+            x: 0.5,
+            y: 0.5,
+            r: 70,
+            color: "#bff3e0",
+            label: "Water Cycle",
+            childrenLayerId: "layer1",
+          },
+        ],
+      },
+      {
+        id: "layer1",
+        title: "Overview",
+        bg: "#78b6aa",
+        nodes: [
+          {
+            id: "what",
+            x: 0.33,
+            y: 0.5,
+            r: 90,
+            color: "#f7c9b3",
+            label: "What is it ?",
+            childrenLayerId: null,
+          },
+          {
+            id: "levels",
+            x: 0.67,
+            y: 0.5,
+            r: 90,
+            color: "#f7c9b3",
+            label: "④ Levels",
+            childrenLayerId: "layer2",
+          },
+        ],
+      },
+      {
+        id: "layer2",
+        title: "Levels",
+        bg: "#c89b88",
+        nodes: [
+          {
+            id: "evap",
+            x: 0.69,
+            y: 0.38,
+            r: 85,
+            color: "#8ed1f0",
+            label: "1. Evaporation",
+          },
+          {
+            id: "cond",
+            x: 0.5,
+            y: 0.72,
+            r: 85,
+            color: "#8ed1f0",
+            label: "2. Condensation",
+          },
+          {
+            id: "prec",
+            x: 0.2,
+            y: 0.5,
+            r: 85,
+            color: "#8ed1f0",
+            label: "3. Precipitation",
+          },
+          {
+            id: "collect",
+            x: 0.5,
+            y: 0.15,
+            r: 85,
+            color: "#8ed1f0",
+            label: "4. Collection",
+          },
+        ],
+      },
+      // Example detail layer for Level 4
+      {
+        id: "layer3",
+        title: "Detail",
+        bg: "#ffe5d4",
+        nodes: [
+          {
+            id: "detail1",
+            x: 0.5,
+            y: 0.5,
+            r: 100,
+            color: "#ffd6a5",
+            label: "Detail Page",
+          },
+        ],
+      },
+    ],
   };
 
-  const handleNodeClick = (node) => {
-    const next = layerMap.current.get(node.id);
-    if (next) {
-      setActive(next.id);
-      setStack((prev) => [...prev, next.id]);
-    }
-  };
+  const layers = config.layers;
 
-  const currentLayer = layerMap.current.get(active);
+  // ------------------------
+  // Refs
+  // ------------------------
+  const containerRef = useRef(null);
+  const dragging = useRef(false);
+  const lastPointer = useRef({ x: 0, y: 0 });
 
-  // Zoom/Animation states
+  // ------------------------
+  // Local state
+  // ------------------------
+
+  const [activeIndex, setActiveIndex] = useState(0);
+  const [stack, setStack] = useState([layers[0].id]);
+
+  const [bgColor, setBgColor] = useState(
+    layers[0].bg || config.canvas.background || "#000"
+  );
+
   const [scale, setScale] = useState(1);
-  const [origin, setOrigin] = useState("50% 50%");
-  const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+  const [translate, setTranslate] = useState({ x: 0, y: 0 });
 
-  const handleWheel = (e) => {
-    e.preventDefault();
-    const delta = -e.deltaY;
-    const zoomStep = delta > 0 ? 1.1 : 0.9;
-    setScale((s) => clamp(s * zoomStep, 0.5, 2.5));
-  };
+  const ANIM_MS = 380;
 
-  const handleCanvasClick = () => setScale((s) => clamp(s * 1.1, 0.5, 2.5));
-  const handleContextMenu = (e) => {
-    e.preventDefault();
-    setScale((s) => clamp(s * 0.9, 0.5, 2.5));
-  };
+  const thresholds = [1.0, 1.6, 2.3, 3.2];
 
-  return (
-    <div className="flex flex-col items-center w-full h-screen bg-gray-50 p-4 select-none">
-      <h1 className="text-2xl font-bold mb-4 text-gray-800">
-        Multi-Layered Visualization
-      </h1>
+  // ------------------------
+  // Helpers
+  // ------------------------
 
-      {/* Zoomable Canvas */}
+  const toPx = useCallback(
+    (nx, ny) => {
+      const rect = containerRef.current?.getBoundingClientRect();
+      const w = rect?.width || config.canvas.width;
+      const h = rect?.height || config.canvas.height;
+      return { x: nx * w, y: ny * h };
+    },
+    [config.canvas.width, config.canvas.height]
+  );
+
+  // ------------------------
+  // Zoom / Layer control handlers
+  // ------------------------
+
+  const switchToLayer = useCallback(
+    (targetIndex, originNode) => {
+      if (targetIndex < 0 || targetIndex >= layers.length) return;
+
+      const targetScale = thresholds[targetIndex] || 1 + targetIndex * 0.8;
+
+      if (originNode && containerRef.current) {
+        const rect = containerRef.current.getBoundingClientRect();
+        const px = toPx(originNode.x, originNode.y).x;
+        const py = toPx(originNode.x, originNode.y).y;
+        const centerX = rect.width / 2;
+        const centerY = rect.height / 2;
+        const tx = centerX - px * targetScale;
+        const ty = centerY - py * targetScale;
+        setTranslate({ x: tx, y: ty });
+      }
+
+      setScale(targetScale);
+
+      setTimeout(() => {
+        setActiveIndex(targetIndex);
+
+        setStack((prev) => {
+          const next = prev.slice();
+          if (next[next.length - 1] !== layers[targetIndex].id)
+            next.push(layers[targetIndex].id);
+          return next;
+        });
+
+        setScale(1);
+        setTranslate({ x: 0, y: 0 });
+        setBgColor(layers[targetIndex].bg || bgColor);
+      }, ANIM_MS);
+    },
+
+    [layers, thresholds, toPx, bgColor]
+  );
+
+  const zoomOut = useCallback(() => {
+    if (stack.length <= 1) return; // already at root
+
+    const prevId = stack[stack.length - 2];
+    const prevIndex = layers.findIndex((l) => l.id === prevId);
+    if (prevIndex === -1) return;
+
+    setScale(0.8);
+    setTranslate({ x: 0, y: 0 });
+
+    setTimeout(() => {
+      setStack((prev) => prev.slice(0, -1));
+      setActiveIndex(prevIndex);
+      setBgColor(layers[prevIndex].bg || bgColor);
+      setScale(1);
+      setTranslate({ x: 0, y: 0 });
+    }, ANIM_MS - 30);
+  }, [stack, layers, bgColor]);
+
+  // ------------------------
+  // Pointer & wheel events (pan, zoom)
+  // ------------------------
+
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+
+    function onPointerDown(e) {
+      if (e.button !== 0) return;
+      dragging.current = true;
+      lastPointer.current = { x: e.clientX, y: e.clientY };
+      el.setPointerCapture?.(e.pointerId);
+    }
+
+    function onPointerMove(e) {
+      if (!dragging.current) return;
+      const dx = e.clientX - lastPointer.current.x;
+      const dy = e.clientY - lastPointer.current.y;
+      lastPointer.current = { x: e.clientX, y: e.clientY };
+      setTranslate((prev) => ({ x: prev.x + dx, y: prev.y + dy }));
+    }
+
+    function onPointerUp(e) {
+      dragging.current = false;
+      el.releasePointerCapture?.(e.pointerId);
+    }
+
+    el.addEventListener("pointerdown", onPointerDown);
+    window.addEventListener("pointermove", onPointerMove);
+    window.addEventListener("pointerup", onPointerUp);
+
+    return () => {
+      el.removeEventListener("pointerdown", onPointerDown);
+      window.removeEventListener("pointermove", onPointerMove);
+      window.removeEventListener("pointerup", onPointerUp);
+    };
+  }, []);
+
+  /**
+   * Wheel handler:
+   */
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+
+    function onWheel(e) {
+      e.preventDefault();
+
+      const rect = el.getBoundingClientRect();
+      const cx = e.clientX - rect.left;
+      const cy = e.clientY - rect.top;
+      const currentLayer = layers[activeIndex];
+
+      const found = currentLayer.nodes.find((n) => {
+        const p = toPx(n.x, n.y);
+        const dx = cx - p.x;
+        const dy = cy - p.y;
+        return Math.sqrt(dx * dx + dy * dy) <= n.r + 8;
+      });
+
+      if (!found) {
+        if (e.deltaY > 0) zoomOut();
+        return;
+      }
+      if (e.deltaY < 0) {
+        const childLayerId = found.childrenLayerId;
+        const childIndex = layers.findIndex((l) => l.id === childLayerId);
+        if (childIndex !== -1) switchToLayer(childIndex, found);
+      } else {
+        // scroll down -> zoom out.
+        zoomOut();
+      }
+    }
+
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => el.removeEventListener("wheel", onWheel);
+  }, [activeIndex, layers, switchToLayer, zoomOut, toPx]);
+
+  // Right-click (contextmenu) to zoom out
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+
+    function onContext(e) {
+      e.preventDefault();
+      zoomOut();
+    }
+
+    el.addEventListener("contextmenu", onContext);
+    return () => el.removeEventListener("contextmenu", onContext);
+  }, [zoomOut]);
+
+  // ------------------------
+  // Node click handler (left-click)
+  // ------------------------
+  function onNodeClick(e, node) {
+    e.stopPropagation();
+
+    const childId = node.childrenLayerId;
+    const childIndex = layers.findIndex((l) => l.id === childId);
+    if (childIndex !== -1) {
+      switchToLayer(childIndex, node);
+    }
+  }
+
+  // ------------------------
+  // UI helpers
+  // ------------------------
+
+  function goHome() {
+    setActiveIndex(0);
+    setStack([layers[0].id]);
+    setBgColor(layers[0].bg || config.canvas.background || "#000");
+    setScale(1);
+    setTranslate({ x: 0, y: 0 });
+  }
+
+  // ------------------------
+  // Render helpers
+  // ------------------------
+
+  /**
+   * LayerView
+   */
+  function LayerView({ layer, index }) {
+    const rect = containerRef.current?.getBoundingClientRect() || {
+      width: config.canvas.width,
+      height: config.canvas.height,
+    };
+    const isActive = index === activeIndex;
+
+    return (
       <motion.div
-        ref={canvas}
-        onWheel={handleWheel}
-        onClick={handleCanvasClick}
-        onContextMenu={handleContextMenu}
-        className="multi-canvas relative w-[90%] max-w-4xl h-[450px] bg-white rounded-xl shadow-md overflow-hidden flex items-center justify-center"
+        key={layer.id}
+        initial={{ opacity: 0 }}
+        animate={{ opacity: isActive ? 1 : 0 }}
+        exit={{ opacity: 0 }}
+        transition={{ duration: 0.32 }}
         style={{
-          transform: `scale(${scale})`,
-          transformOrigin: origin,
-          transition: "transform 0.3s ease",
+          position: "absolute",
+          inset: 0,
+          pointerEvents: isActive ? "auto" : "none",
         }}
       >
-        <AnimateLayer
-          key={currentLayer?.id}
-          layer={currentLayer}
-          onNodeClick={handleNodeClick}
-        />
-      </motion.div>
+        <div style={{ width: "100%", height: "100%", position: "relative" }}>
+          {layer.nodes.map((node) => {
+            const px = node.x * rect.width;
+            const py = node.y * rect.height;
 
-      {/* History Stack */}
-      <div className="flex flex-col gap-2 w-full max-w-md mt-6 bg-white rounded-xl p-3 shadow-sm border">
-        <div className="font-semibold text-gray-700 text-sm mb-1">
-          Navigation Stack
+            return (
+              <motion.div
+                key={node.id}
+                onClick={(e) => onNodeClick(e, node)}
+                initial={{ opacity: 0, scale: 0.8 }}
+                animate={{ opacity: 1, scale: 1 }}
+                transition={{ duration: 0.35 }}
+                style={{
+                  position: "absolute",
+                  left: px - node.r,
+                  top: py - node.r,
+                  width: node.r * 2,
+                  height: node.r * 2,
+                  // O1: perfect circle style
+                  borderRadius: 9999,
+                  border: "5px solid rgba(0,0,0,0.85)",
+                  background: node.color || "#fff",
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  cursor: node.childrenLayerId ? "pointer" : "default",
+                  boxShadow: "0 8px 20px rgba(0,0,0,0.25)",
+                  userSelect: "none",
+                }}
+              >
+                <div style={{ textAlign: "center", padding: 8 }}>
+                  <div style={{ fontSize: 18, fontWeight: 600 }}>
+                    {node.label}
+                  </div>
+                </div>
+              </motion.div>
+            );
+          })}
         </div>
-        <div className="flex flex-col gap-2">
-          {stack.map((id, i) => {
-            const layer = layerMap.current.get(id);
+      </motion.div>
+    );
+  }
+
+  // ------------------------
+  // Component render
+  // ------------------------
+  return (
+    <div
+      style={{
+        width: "100%",
+        height: "100vh",
+        background: bgColor,
+        display: "flex",
+      }}
+    >
+      {/* Left column: Home + visited-layer bubbles */}
+      <div
+        style={{
+          width: 72,
+          display: "flex",
+          flexDirection: "column",
+          alignItems: "center",
+          gap: 12,
+          paddingTop: 24,
+        }}
+      >
+        <button
+          onClick={goHome}
+          aria-label="Home"
+          style={{
+            width: 48,
+            height: 48,
+            borderRadius: 24,
+            background: "#000",
+            color: "#fff",
+            boxShadow: "0 8px 20px rgba(0,0,0,0.3)",
+            border: "none",
+            cursor: "pointer",
+          }}
+        >
+          🏠
+        </button>
+
+        <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+          {stack.map((lid, i) => {
+            const li = layers.findIndex((l) => l.id === lid);
+            const active = i === stack.length - 1;
+            // defensive: if layer not found, skip rendering (shouldn't happen)
+            if (li === -1) return null;
+
             return (
               <button
-                key={id}
-                onClick={() => goToVisited(i)}
-                className="flex items-center gap-3 w-full text-left p-2 rounded hover:bg-gray-50"
+                key={lid}
+                onClick={() => {
+                  setActiveIndex(li);
+                  setStack((prev) => prev.slice(0, i + 1));
+                  setBgColor(layers[li].bg || bgColor);
+                  setScale(1);
+                  setTranslate({ x: 0, y: 0 });
+                }}
+                title={layers[li]?.title}
+                style={{
+                  width: 40,
+                  height: 40,
+                  borderRadius: 20,
+                  background: layers[li]?.nodes?.[0]?.color || "#444",
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  boxShadow: active ? "0 6px 18px rgba(0,0,0,0.25)" : undefined,
+                  border: "none",
+                  cursor: "pointer",
+                }}
               >
                 <div
                   style={{
-                    width: 28,
-                    height: 28,
-                    background: layer?.bg,
-                    borderRadius: 999,
+                    width: 8,
+                    height: 8,
+                    borderRadius: 8,
+                    background: "#fff",
                   }}
                 />
-                <div className="text-sm">{layer?.title}</div>
               </button>
             );
           })}
         </div>
       </div>
 
-      <div className="text-xs text-gray-400 text-center mt-4">
-        Controls: click/scroll-up to zoom in • right-click/scroll-down to zoom
-        out
+      {/* Canvas area */}
+      <div
+        ref={containerRef}
+        style={{
+          flex: 1,
+          position: "relative",
+          overflow: "hidden",
+          touchAction: "none",
+        }}
+      >
+        {/* Stage: apply translate & scale to this wrapper. After switching layer we reset transform to neutral. */}
+        <motion.div
+          animate={{ x: translate.x, y: translate.y, scale }}
+          transition={{ type: "tween", duration: ANIM_MS / 1000 }}
+          style={{ transformOrigin: "0 0", position: "absolute", inset: 0 }}
+        >
+          <AnimatePresence>
+            {layers.map((layer, idx) => (
+              <LayerView key={layer.id} layer={layer} index={idx} />
+            ))}
+          </AnimatePresence>
+        </motion.div>
+
+        {/* HUD title */}
+        <div
+          style={{
+            position: "absolute",
+            left: 120,
+            top: 12,
+            padding: "8px 12px",
+            background: "rgba(255,255,255,0.85)",
+            borderRadius: 8,
+            fontWeight: 600,
+          }}
+        >
+          {layers[activeIndex].title}
+        </div>
+
+        {/* Control hint */}
+        <div
+          style={{
+            position: "absolute",
+            left: 12,
+            bottom: 12,
+            padding: "8px 10px",
+            background: "rgba(0,0,0,0.35)",
+            color: "#fff",
+            borderRadius: 8,
+          }}
+        >
+          Left-click node to zoom-in · Right-click to go back · Scroll on node
+          to zoom
+        </div>
       </div>
     </div>
-  );
-}
-
-
-
-function AnimateLayer({ layer, onNodeClick }) {
-  return (
-    <motion.div
-      key={layer?.id}
-      className="absolute inset-0"
-      initial={{ opacity: 0, scale: 0.9 }}
-      animate={{ opacity: 1, scale: 1 }}
-      exit={{ opacity: 0, scale: 1.1 }}
-      transition={{ duration: 0.4 }}
-    >
-      {layer?.nodes.map((node) => (
-        <Node key={node.id} node={node} onClick={onNodeClick} />
-      ))}
-    </motion.div>
-  );
-}
-
-
-
-
-function Node({ node, onClick }) {
-  const left = `calc(${node.x}% - ${node.r}px)`;
-  const top = `calc(${node.y}% - ${node.r}px)`;
-
-  return (
-    <motion.div
-      onClick={(e) => {
-        e.stopPropagation();
-        onClick(node);
-      }}
-      className="absolute flex items-center justify-center text-white font-semibold rounded-full shadow-lg cursor-pointer"
-      style={{
-        left,
-        top,
-        width: node.r * 2,
-        height: node.r * 2,
-        background: `linear-gradient(135deg, ${node.bg}, #ffffff33)`,
-      }}
-      whileHover={{ scale: 1.1 }}
-      whileTap={{ scale: 0.95 }}
-      transition={{ type: "spring", stiffness: 200, damping: 15 }}
-    >
-      {node.label}
-    </motion.div>
   );
 }
